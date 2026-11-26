@@ -385,7 +385,10 @@
           await session(requestInit);
           abort(controller.signal);
           if (invalid) throw invalid;
-          if (!demo) return transport(path, requestInit);
+          // 训练配置预览始终调用真实后端，包括演示模式。
+          if (!demo || url.pathname === BASE + '/training/preview') {
+              return transport(path, requestInit);
+          }
           if (!state) seed();
           var payload = await demoRequest(url, requestInit);
           abort(controller.signal);

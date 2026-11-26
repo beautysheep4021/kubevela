@@ -83,6 +83,8 @@ small, .subtle, .updated { font-size: 12px; color: var(--c-text-3); }
 .topbar > form { margin: 0; flex: 0 0 auto; }
 .topbar .icon-button { border: 0; background: transparent; color: var(--c-topnav-text); }
 .topbar .icon-button:hover { background: var(--c-topnav-hover); color: #fff; }
+.topbar .sft-preview-entry { flex: 0 0 auto; margin-left: 8px; padding-inline: 10px; border-color: rgba(255, 255, 255, .3); color: #fff; background: transparent; }
+.topbar .sft-preview-entry:hover { background: var(--c-topnav-hover); }
 #nav-toggle { display: none; }
 
 .sidebar { position: sticky; top: var(--topbar); height: calc(100vh - var(--topbar)); height: calc(100dvh - var(--topbar)); display: flex; flex-direction: column; overflow: hidden; background: #fff; border-right: 1px solid var(--c-border); z-index: 30; }
@@ -350,6 +352,12 @@ dialog::backdrop { background: rgba(29, 33, 41, .45); }
 .dialog-body { padding: 20px; overflow-wrap: anywhere; }
 .dialog-body .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--c-divider); }
+dialog.sft-preview-modal { width: min(800px, calc(100% - 32px)); }
+.sft-profile { margin: 16px 0; }
+.sft-fields { min-width: 0; margin: 0 0 16px; padding: 0; border: 0; }
+#sft-preview-status:not(:empty) { margin: 12px 0; color: var(--c-text-2); }
+#sft-preview-result h3 { margin-top: 16px; }
+#sft-preview-result .config-output { max-height: 340px; overflow: auto; }
 .toast { position: fixed; right: 24px; top: calc(var(--topbar) + 16px); z-index: 60; width: max-content; max-width: min(420px, calc(100% - 32px)); padding: 10px 16px; border: 1px solid var(--c-border); border-left: 3px solid var(--c-primary); border-radius: var(--radius); background: #fff; box-shadow: 0 6px 20px rgba(0, 0, 0, .12); overflow-wrap: anywhere; }
 
 @media (max-width: 1200px) {

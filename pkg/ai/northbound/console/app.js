@@ -281,8 +281,110 @@
     const raw=String(input.value??'').trim(), x=Number(raw);if(demo){output.innerHTML=notice('演示环境不支持真实预测，请使用集群模式。','');return;}if(!raw||!Number.isFinite(x)){output.innerHTML=notice('请输入有限数值。','');return;}
     submit.disabled=true;const v=routeVersion;try{const data=await request(apiRoot+'/examples/numeric',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'predict',x})});if(v!==routeVersion)return;output.innerHTML=definition([['x',data.x],['预测值 y',data.prediction??data.y]])+`<details><summary>高级信息</summary>${json(data)}</details>`;}catch(err){if(v===routeVersion)output.innerHTML=notice(errorText(err),'');}finally{if(v===routeVersion)submit.disabled=false;}
   }
+  function openTrainingPreview() {
+    if (modalBusy || submitting) return;
+    const body = `
+      <div class="notice">预览训练配置，不会启动训练。数据和输出目录将在执行接入时准备。</div>
+      <div class="sft-profile">
+        <strong>Qwen2.5-0.5B-Instruct · LoRA · BF16</strong>
+        <span class="subtle">16条示例样本引用；梯度累积4；LoRA rank=8、alpha=16。</span>
+      </div>
+      <fieldset id="sft-fields" class="sft-fields">
+        <legend class="sr-only">SFT 训练参数</legend>
+        <div class="form-grid two">
+          <label class="field">训练轮数
+            <input name="epochs" type="number" min="0.01" step="any" value="1" required>
+          </label>
+          <label class="field">学习率
+            <input name="learningRate" type="number" min="0.00000001" step="any" value="0.0001" required>
+          </label>
+          <label class="field">每设备批大小
+            <input name="batchSize" type="number" min="1" step="1" value="1" required>
+          </label>
+          <label class="field">最大序列长度
+            <input name="maxSequenceLength" type="number" min="1" max="32768" step="1" value="256" required>
+          </label>
+        </div>
+      </fieldset>
+      <p id="sft-preview-status" role="status" aria-live="polite"></p>
+      <div id="sft-preview-result" hidden>
+        <p id="sft-preview-note" class="notice"></p>
+        <h3>train.yaml</h3>
+        <pre id="sft-preview-yaml" class="config-output" tabindex="0" aria-label="训练配置 YAML"></pre>
+        <details>
+          <summary>查看 dataset_info.json</summary>
+          <pre id="sft-preview-dataset" class="config-output" tabindex="0" aria-label="数据集登记 JSON"></pre>
+        </details>
+      </div>`;
+    showModal('SFT 配置预览', body, async (form, isCurrent) => {
+      const fields = modal.querySelector('#sft-fields');
+      const output = modal.querySelector('#sft-preview-result');
+      const status = modal.querySelector('#sft-preview-status');
+      const submit = modal.querySelector('[type="submit"]');
+      modal.querySelector('#modal-error').textContent = '';
+      output.hidden = true;
+      fields.disabled = true;
+      status.textContent = '正在生成配置…';
+      submit.textContent = '生成中…';
+      const config = {
+        version: 'v1alpha1',
+        model: {
+          uri: 'Qwen/Qwen2.5-0.5B-Instruct',
+          revision: '7ae557604adf67be50417f59c2c2f167def9a775',
+          template: 'qwen'
+        },
+        dataset: {
+          uri: 'dataset://local/qwen25-smoke',
+          version: 'sha256:6bfa7fe848fa6fa69735988c9960c444a5448d6c533eaa1c67a792981ee6b421',
+          format: 'alpaca'
+        },
+        parameters: {
+          method: 'lora',
+          epochs: Number(form.get('epochs')),
+          learningRate: Number(form.get('learningRate')),
+          batchSize: Number(form.get('batchSize')),
+          maxSequenceLength: Number(form.get('maxSequenceLength')),
+          gradientAccumulationSteps: 4,
+          precision: 'bf16', lossScope: 'response', scheduler: 'linear',
+          warmupRatio: 0, seed: 42, gradientCheckpointing: true,
+          lora: {rank: 8, alpha: 16, dropout: 0, targetModules: ['q_proj', 'v_proj']}
+        },
+        output: {uri: 'artifact://preview/sft', loggingSteps: 1, saveSteps: 4, saveTotalLimit: 1}
+      };
+      try {
+        const data = await request(apiRoot + '/training/preview', {
+          method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(config)
+        });
+        if (!isCurrent()) return false;
+        if (!data || data.previewOnly !== true || data.pathsResolved !== false ||
+            typeof data.trainYaml !== 'string' || !data.datasetInfo || typeof data.note !== 'string') {
+          throw new Error('预览接口返回了不完整的结果，请检查后端版本。');
+        }
+        modal.querySelector('#sft-preview-note').textContent = data.note;
+        modal.querySelector('#sft-preview-yaml').textContent = data.trainYaml;
+        modal.querySelector('#sft-preview-dataset').textContent = JSON.stringify(data.datasetInfo, null, 2);
+        output.hidden = false;
+        status.textContent = '配置已生成，尚未启动训练。';
+        return false; // Keep the preview open; ordinary modal actions still close.
+      } catch (err) {
+        if (isCurrent()) status.textContent = '';
+        throw err;
+      } finally {
+        if (fields.isConnected) fields.disabled = false;
+        if (submit.isConnected) submit.textContent = '预览配置';
+      }
+    }, '预览配置');
+    modal.classList.add('sft-preview-modal');
+    // A result belongs to the submitted inputs, never to later edits.
+    modal.querySelector('#modal-form').addEventListener('input', () => {
+      modal.querySelector('#sft-preview-result').hidden = true;
+      modal.querySelector('#sft-preview-status').textContent = '参数已修改，请重新预览。';
+      modal.querySelector('#modal-error').textContent = '';
+    });
+  }
   function showModal(title, body, action, submitLabel='确认') {
     modalVersion++;pendingNavigation='';
+    modal.classList.remove('sft-preview-modal');
     if(uploadController)uploadController.abort();uploadController=null;
     modalAction=action;modalBusy=false;
     modal.innerHTML=`<form id="modal-form"><div class="dialog-head"><h2 id="modal-title">${E(title)}</h2>${iconButton('close-modal','关闭','x')}</div><div class="dialog-body">${body}<div id="modal-error" role="alert"></div></div><div class="dialog-actions">${button('close-modal','取消')}<button class="button primary" type="submit">${E(submitLabel)}</button></div></form>`;
@@ -512,6 +614,7 @@
     if(action==='pick'&&draft){setDraft(el.dataset.field,el.dataset.value);renderCreate();return;}
     if(action==='execution'&&draft){draft.dryRun=el.dataset.value==='dry';dirty=true;submitMessage='';renderCreate();return;}
     if(action==='close-modal'){if(uploadController)uploadController.abort();else if(!modalBusy)modal.close();return;}
+    if(action==='sft-preview'){openTrainingPreview();return;}
     if(action==='upload-dataset'){uploadDataset();return;}
     if(action==='refresh-uploads'){loadUploads();return;}
     if(action==='upload-preview'){await previewUpload(uploadedAssets[Number(el.closest('td').querySelector('[data-upload-index]').dataset.uploadIndex)]);return;}
@@ -565,8 +668,8 @@
     const isCurrent=()=>sameModal()&&modal.open;
     const submit=modal.querySelector('[type="submit"]');submit.disabled=true;
     try{
-      await action(new FormData(form),isCurrent);
-      if(isCurrent())modal.close();
+      const shouldClose = await action(new FormData(form),isCurrent);
+      if(isCurrent() && shouldClose !== false)modal.close();
     }catch(err){
       if(isCurrent()){pendingNavigation='';const error=modal.querySelector('#modal-error');if(error)error.innerHTML=notice(errorText(err),'');}
     }finally{

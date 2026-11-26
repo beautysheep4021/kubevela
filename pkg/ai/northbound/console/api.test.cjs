@@ -372,3 +372,42 @@ test('a base path prefixes every request while API paths keep their /api/v1/ai f
   assert.deepEqual(seen, ['/ai-console' + prefix + '/session', '/ai-console' + prefix + '/applications?namespace=ai-tenant-a']);
   await assert.rejects(client.request('/ai-console' + prefix + '/applications'), {status: 400});
 });
+
+test('training preview uses the backend even in demo mode', async () => {
+  for (const status of [200, 400]) {
+    const calls = [];
+    const body = {parameters: {batchSize: status === 200 ? 1 : 0}};
+    const payload = status === 200
+      ? {previewOnly: true, pathsResolved: false, trainYaml: 'stage: sft\n'}
+      : {error: 'parameters.batchSize: must be positive'};
+
+    const client = harness(async (url, init) => {
+      calls.push(url);
+
+      if (url === prefix + '/session') {
+        return json(ownIdentity);
+      }
+
+      assert.equal(url, prefix + '/training/preview');
+      assert.equal(init.method, 'POST');
+      assert.deepEqual(JSON.parse(init.body), body);
+      return json(payload, status);
+    }).create({...ownIdentity, demo: true});
+
+    const request = client.request(prefix + '/training/preview', post(body));
+
+    if (status === 200) {
+      assert.equal((await request).previewOnly, true);
+    } else {
+      await assert.rejects(request, {
+        status: 400,
+        message: 'parameters.batchSize: must be positive'
+      });
+    }
+
+    assert.deepEqual(calls, [
+      prefix + '/session',
+      prefix + '/training/preview'
+    ]);
+  }
+});

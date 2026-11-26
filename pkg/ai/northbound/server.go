@@ -151,6 +151,7 @@ func NewServerWithOptions(options Options) http.Handler {
 	mux.HandleFunc("/api/v1/ai/session", auth.requireSession(auth.currentConsoleSession))
 	mux.HandleFunc("/api/v1/ai/examples/numeric", auth.requireSession(numericExample(options.NumericExample)))
 	mux.HandleFunc("/api/v1/ai/validate", auth.requireSession(validate))
+	mux.HandleFunc("/api/v1/ai/training/preview", auth.requireSession(trainingPreview))
 	mux.HandleFunc("/api/v1/ai/normalize", auth.requireSession(normalize))
 	mux.HandleFunc("/api/v1/ai/applications", auth.requireSession(applications(options)))
 	mux.HandleFunc("/api/v1/ai/applications/", auth.requireSession(applicationDetail(options)))
