@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"time"
@@ -19,9 +20,10 @@ import (
 )
 
 type args struct {
-	addr       string
-	kubeconfig string
-	datasetDir string
+	addr           string
+	kubeconfig     string
+	datasetDir     string
+	enableLocalSFT bool
 }
 
 func main() {
@@ -55,14 +57,40 @@ func parseArgs(raw []string) (args, error) {
 	addr := flags.String("addr", "127.0.0.1:8088", "HTTP listen address")
 	kubeconfig := flags.String("kubeconfig", "", "path to kubeconfig used by the deployment endpoint")
 	datasetDir := flags.String("dataset-dir", "", "persistent local directory for validated dataset uploads (not cluster delivery)")
+	enableLocalSFT := flags.Bool(
+		"enable-local-sft",
+		false,
+		"enable local Docker SFT file preparation",
+	)
 	if err := flags.Parse(raw); err != nil {
 		return args{}, err
 	}
-	return args{addr: *addr, kubeconfig: *kubeconfig, datasetDir: *datasetDir}, nil
+	return args{
+		addr:           *addr,
+		kubeconfig:     *kubeconfig,
+		datasetDir:     *datasetDir,
+		enableLocalSFT: *enableLocalSFT,
+	}, nil
 }
 
 func buildServerOptions(parsed args) (northbound.Options, error) {
-	options := northbound.Options{}
+	// 本地 Docker 实验入口仅允许在回环地址上启用。
+	if parsed.enableLocalSFT {
+		host, _, err := net.SplitHostPort(parsed.addr)
+		if err != nil {
+			return northbound.Options{}, fmt.Errorf("监听地址不正确: %w", err)
+		}
+		ip := net.ParseIP(host)
+		if ip == nil || !ip.IsLoopback() {
+			return northbound.Options{}, fmt.Errorf(
+				"启用本地 SFT 时请使用回环地址，例如 127.0.0.1:18095",
+			)
+		}
+	}
+
+	options := northbound.Options{
+		EnableLocalSFT: parsed.enableLocalSFT,
+	}
 	if parsed.datasetDir != "" {
 		repository, err := datasetstorage.New(parsed.datasetDir)
 		if err != nil {
@@ -98,6 +126,7 @@ func buildServerOptions(parsed args) (northbound.Options, error) {
 		Artifacts:       reader,
 		Datasets:        reader,
 		Audits:          reader,
+		EnableLocalSFT:  options.EnableLocalSFT,
 	}, nil
 }
 

@@ -358,6 +358,9 @@ dialog.sft-preview-modal { width: min(800px, calc(100% - 32px)); }
 #sft-preview-status:not(:empty) { margin: 12px 0; color: var(--c-text-2); }
 #sft-preview-result h3 { margin-top: 16px; }
 #sft-preview-result .config-output { max-height: 340px; overflow: auto; }
+.sft-prepare-actions { margin: 12px 0; }
+.sft-prepare-actions .subtle { margin-top: 8px; }
+#sft-prepare-result .config-output { max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .toast { position: fixed; right: 24px; top: calc(var(--topbar) + 16px); z-index: 60; width: max-content; max-width: min(420px, calc(100% - 32px)); padding: 10px 16px; border: 1px solid var(--c-border); border-left: 3px solid var(--c-primary); border-radius: var(--radius); background: #fff; box-shadow: 0 6px 20px rgba(0, 0, 0, .12); overflow-wrap: anywhere; }
 
 @media (max-width: 1200px) {

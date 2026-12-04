@@ -411,3 +411,39 @@ test('training preview uses the backend even in demo mode', async () => {
     ]);
   }
 });
+
+test('training prepare uses the backend in demo mode without retry or fallback', async () => {
+  for (const status of [201, 400, 403, 500, 503]) {
+    const calls = [];
+    const body = {parameters: {epochs: 2}};
+    const payload = status === 201
+      ? {runId: 'sft-test', prepared: true, trainingStarted: false}
+      : {error: 'prepare rejected'};
+    const client = harness(async (url, init) => {
+      calls.push(url);
+      if (url === prefix + '/session') return json(ownIdentity);
+      assert.equal(url, prefix + '/training/prepare');
+      assert.equal(init.method, 'POST');
+      assert.deepEqual(JSON.parse(init.body), body);
+      return json(payload, status);
+    }).create({...ownIdentity, demo: true});
+    const pending = client.request(prefix + '/training/prepare', post(body));
+    if (status === 201) assert.deepEqual(JSON.parse(JSON.stringify(await pending)), payload);
+    else await assert.rejects(pending, {status, message: 'prepare rejected'});
+    assert.deepEqual(calls, [prefix + '/session', prefix + '/training/prepare']);
+  }
+});
+
+test('a request timeout override is local and never forwarded to fetch', async () => {
+  const timer = controlledTimers();
+  const client = harness(async (url, init) => {
+    assert.equal(Object.hasOwn(init, 'timeoutMs'), false);
+    return json(ownIdentity);
+  }, timer.globals).create(ownIdentity);
+  await client.request(prefix + '/training/prepare', {...post({}), timeoutMs: 70000});
+  assert.equal(timer.delay(), 70000);
+  await client.request(prefix + '/session');
+  assert.equal(timer.delay(), 20000);
+  await client.request(prefix + '/session', {timeoutMs: -1});
+  assert.equal(timer.delay(), 20000);
+});

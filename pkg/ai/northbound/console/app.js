@@ -283,8 +283,10 @@
   }
   function openTrainingPreview() {
     if (modalBusy || submitting) return;
+    let preparedKey = '';
+    const inputKey = form => JSON.stringify(['epochs', 'learningRate', 'batchSize', 'maxSequenceLength'].map(key => Number(form.get(key))));
     const body = `
-      <div class="notice">预览训练配置，不会启动训练。数据和输出目录将在执行接入时准备。</div>
+      <div class="notice">预览仅生成配置。“准备训练文件”会将配置和16条示例数据保存到本机实验容器，不会启动训练。此操作在演示模式下也会真实执行。</div>
       <div class="sft-profile">
         <strong>Qwen2.5-0.5B-Instruct · LoRA · BF16</strong>
         <span class="subtle">16条示例样本引用；梯度累积4；LoRA rank=8、alpha=16。</span>
@@ -306,7 +308,15 @@
           </label>
         </div>
       </fieldset>
+      <div class="sft-prepare-actions">
+        <p class="subtle">需使用本地默认使用方账号，并以 -enable-local-sft 启动后端；Docker 和 kubevela-sft-lab 容器需已启动。</p>
+      </div>
       <p id="sft-preview-status" role="status" aria-live="polite"></p>
+      <div id="sft-prepare-result" hidden>
+        <h3>已准备的训练文件</h3>
+        <p id="sft-prepare-note" class="notice"></p>
+        <pre id="sft-prepare-paths" class="config-output" tabindex="0" aria-label="已准备的训练目录与参数"></pre>
+      </div>
       <div id="sft-preview-result" hidden>
         <p id="sft-preview-note" class="notice"></p>
         <h3>train.yaml</h3>
@@ -316,16 +326,20 @@
           <pre id="sft-preview-dataset" class="config-output" tabindex="0" aria-label="数据集登记 JSON"></pre>
         </details>
       </div>`;
-    showModal('SFT 配置预览', body, async (form, isCurrent) => {
+    showModal('SFT 配置预览', body, async (form, isCurrent, submitter) => {
+      const preparing = submitter?.value === 'prepare';
+      const key = inputKey(form);
+      if (preparing && key === preparedKey) return false;
       const fields = modal.querySelector('#sft-fields');
       const output = modal.querySelector('#sft-preview-result');
       const status = modal.querySelector('#sft-preview-status');
-      const submit = modal.querySelector('[type="submit"]');
+      const prepare = modal.querySelector('#sft-prepare-button');
       modal.querySelector('#modal-error').textContent = '';
       output.hidden = true;
       fields.disabled = true;
-      status.textContent = '正在生成配置…';
-      submit.textContent = '生成中…';
+      prepare.disabled = true;
+      status.textContent = preparing ? '正在准备训练文件，请勿重复提交…' : '正在生成配置…';
+      prepare.textContent = preparing ? '准备中…' : '准备训练文件';
       const config = {
         version: 'v1alpha1',
         model: {
@@ -352,10 +366,28 @@
         output: {uri: 'artifact://preview/sft', loggingSteps: 1, saveSteps: 4, saveTotalLimit: 1}
       };
       try {
-        const data = await request(apiRoot + '/training/preview', {
-          method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(config)
+        const data = await request(apiRoot + (preparing ? '/training/prepare' : '/training/preview'), {
+          method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(config),
+          ...(preparing ? {timeoutMs: 70000} : {})
         });
         if (!isCurrent()) return false;
+        if (preparing) {
+          if (!data || data.prepared !== true || data.trainingStarted !== false ||
+              !['runId', 'container', 'datasetDir', 'outputDir'].every(name => typeof data[name] === 'string' && data[name].trim())) {
+            throw new Error('准备接口返回不完整，文件准备结果不确定，请检查容器目录后再操作。');
+          }
+          preparedKey = key;
+          modal.querySelector('#sft-prepare-paths').textContent = [
+            `运行编号：${data.runId}`, `容器：${data.container}`,
+            `数据目录：${data.datasetDir}`, `输出目录：${data.outputDir}`,
+            `训练轮数：${config.parameters.epochs}；学习率：${config.parameters.learningRate}`,
+            `每设备批大小：${config.parameters.batchSize}；最大序列长度：${config.parameters.maxSequenceLength}`
+          ].join('\n');
+          modal.querySelector('#sft-prepare-note').textContent = '文件已准备，训练尚未启动。可在 Docker Desktop 的 Files 中查看数据目录；输出目录目前用于后续训练。';
+          modal.querySelector('#sft-prepare-result').hidden = false;
+          status.textContent = '当前参数的文件已准备，无需重复提交。';
+          return false;
+        }
         if (!data || data.previewOnly !== true || data.pathsResolved !== false ||
             typeof data.trainYaml !== 'string' || !data.datasetInfo || typeof data.note !== 'string') {
           throw new Error('预览接口返回了不完整的结果，请检查后端版本。');
@@ -367,27 +399,42 @@
         status.textContent = '配置已生成，尚未启动训练。';
         return false; // Keep the preview open; ordinary modal actions still close.
       } catch (err) {
-        if (isCurrent()) status.textContent = '';
+        if (isCurrent()) status.textContent = preparing && (err.status === 0 || err.status === 500 || !err.status)
+          ? '准备未确认成功，容器中可能已有部分文件。请检查目录和后端日志；再次准备会创建新的运行目录。'
+          : '';
+        // Preserve the preparation endpoint's actionable errors (e.g. its enable flag),
+        // instead of the generic 503 message about cluster connectivity.
+        if (preparing && err.status !== 401) throw new Error(err.message || '准备训练文件失败');
         throw err;
       } finally {
         if (fields.isConnected) fields.disabled = false;
-        if (submit.isConnected) submit.textContent = '预览配置';
+        if (prepare.isConnected) {
+          prepare.disabled = key === preparedKey;
+          prepare.textContent = key === preparedKey ? '当前参数已准备' : '准备训练文件';
+        }
       }
-    }, '预览配置');
+    }, '预览配置', '<button id="sft-prepare-button" class="button" type="submit" value="prepare">准备训练文件</button>');
     modal.classList.add('sft-preview-modal');
     // A result belongs to the submitted inputs, never to later edits.
     modal.querySelector('#modal-form').addEventListener('input', () => {
       modal.querySelector('#sft-preview-result').hidden = true;
       modal.querySelector('#sft-preview-status').textContent = '参数已修改，请重新预览。';
       modal.querySelector('#modal-error').textContent = '';
+      const matches = inputKey(new FormData(modal.querySelector('#modal-form'))) === preparedKey;
+      const prepare = modal.querySelector('#sft-prepare-button');
+      prepare.disabled = matches;
+      prepare.textContent = matches ? '当前参数已准备' : '准备训练文件';
+      if (preparedKey) modal.querySelector('#sft-prepare-note').textContent = matches
+        ? '当前参数与下方已准备的文件一致，训练尚未启动。'
+        : '下方是此前准备的文件，仍保留在容器中；当前参数已修改，需要重新准备。';
     });
   }
-  function showModal(title, body, action, submitLabel='确认') {
+  function showModal(title, body, action, submitLabel='确认', extraActions='') {
     modalVersion++;pendingNavigation='';
     modal.classList.remove('sft-preview-modal');
     if(uploadController)uploadController.abort();uploadController=null;
     modalAction=action;modalBusy=false;
-    modal.innerHTML=`<form id="modal-form"><div class="dialog-head"><h2 id="modal-title">${E(title)}</h2>${iconButton('close-modal','关闭','x')}</div><div class="dialog-body">${body}<div id="modal-error" role="alert"></div></div><div class="dialog-actions">${button('close-modal','取消')}<button class="button primary" type="submit">${E(submitLabel)}</button></div></form>`;
+    modal.innerHTML=`<form id="modal-form"><div class="dialog-head"><h2 id="modal-title">${E(title)}</h2>${iconButton('close-modal','关闭','x')}</div><div class="dialog-body">${body}<div id="modal-error" role="alert"></div></div><div class="dialog-actions">${button('close-modal','取消')}<button class="button primary" type="submit">${E(submitLabel)}</button>${extraActions}</div></form>`;
     modal.showModal();icons();
   }
   function modalField(name,label,value='',type='text') {return `<label class="field">${E(label)}<input name="${name}" type="${type}" value="${E(value)}" required></label>`;}
@@ -668,7 +715,7 @@
     const isCurrent=()=>sameModal()&&modal.open;
     const submit=modal.querySelector('[type="submit"]');submit.disabled=true;
     try{
-      const shouldClose = await action(new FormData(form),isCurrent);
+      const shouldClose = await action(new FormData(form),isCurrent,event.submitter);
       if(isCurrent() && shouldClose !== false)modal.close();
     }catch(err){
       if(isCurrent()){pendingNavigation='';const error=modal.querySelector('#modal-error');if(error)error.innerHTML=notice(errorText(err),'');}

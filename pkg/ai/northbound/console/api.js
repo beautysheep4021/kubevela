@@ -356,6 +356,9 @@
         var callerSignal = init.signal;
         var controller = new AbortController();
         var requestInit = Object.assign({}, init, {signal: controller.signal});
+        var requestTimeoutMs = Number.isFinite(init.timeoutMs) && init.timeoutMs > 0 && init.timeoutMs <= 2147483647
+          ? init.timeoutMs : timeoutMs;
+        delete requestInit.timeoutMs;
         var timer;
         var cancel;
         // One deadline covers authentication, the operation, and response-body reads.
@@ -375,7 +378,7 @@
             var error = failure(0, 'Request timed out. The operation outcome may be unknown.');
             error.name = 'TimeoutError';
             stop(error);
-          }, timeoutMs);
+          }, requestTimeoutMs);
         });
         async function execute() {
           if (url.pathname === BASE + '/session') {
@@ -385,8 +388,8 @@
           await session(requestInit);
           abort(controller.signal);
           if (invalid) throw invalid;
-          // 训练配置预览始终调用真实后端，包括演示模式。
-          if (!demo || url.pathname === BASE + '/training/preview') {
+          // SFT 预览和文件准备始终调用真实后端，包括演示模式。
+          if (!demo || url.pathname === BASE + '/training/preview' || url.pathname === BASE + '/training/prepare') {
               return transport(path, requestInit);
           }
           if (!state) seed();

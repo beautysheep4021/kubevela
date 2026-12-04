@@ -32,6 +32,7 @@ type Options struct {
 	Datasets        DatasetStore
 	Audits          AuditStore
 	Auth            *authConfig
+	EnableLocalSFT  bool
 }
 
 type errorResponse struct {
@@ -141,6 +142,7 @@ func NewServer() http.Handler {
 func NewServerWithOptions(options Options) http.Handler {
 	auth := newConsoleAuthWithConfig(options.Auth)
 	mux := http.NewServeMux()
+	sftRuns := newSFTRunRegistry()
 	mux.HandleFunc("/", auth.handleRoot)
 	mux.HandleFunc("/login", auth.handleLogin)
 	mux.HandleFunc("/logout", auth.handleLogout)
@@ -164,6 +166,14 @@ func NewServerWithOptions(options Options) http.Handler {
 	mux.HandleFunc("/api/v1/ai/dataset-uploads", auth.requireSession(datasetUploads(options.DatasetUploads)))
 	mux.HandleFunc("/api/v1/ai/dataset-uploads/", auth.requireSession(datasetUploads(options.DatasetUploads)))
 	mux.HandleFunc("/api/v1/ai/deliveries/", auth.requireSession(deliveries(options)))
+	mux.HandleFunc(
+		"/api/v1/ai/training/prepare",
+		auth.requireSession(trainingPrepare(options.EnableLocalSFT, sftRuns)),
+	)
+	mux.HandleFunc(
+		"/api/v1/ai/training/runs/",
+		auth.requireSession(trainingRunDetail(options.EnableLocalSFT, sftRuns)),
+	)
 	return mux
 }
 

@@ -22,6 +22,7 @@ function app(respond) {
           if (match[1] !== 'modal-form') this.children['#' + match[1]] = node();
         }
         if (this.children['#sft-preview-result']) this.children['#sft-preview-result'].hidden = true;
+        if (this.children['#sft-prepare-result']) this.children['#sft-prepare-result'].hidden = true;
         this.open = true;
       },
       close() { this.open = false; }
@@ -52,7 +53,7 @@ function app(respond) {
     calls, modal, api: context.testApp,
     get: selector => modal.querySelector(selector),
     open: () => listeners.click({target: {closest: selector => selector === '[data-action]' ? {dataset: {action: 'sft-preview'}} : null}}),
-    submit: () => modal.listeners.submit({preventDefault() {}, target: modal.querySelector('#modal-form')})
+    submit: (value = '') => modal.listeners.submit({preventDefault() {}, target: modal.querySelector('#modal-form'), submitter: {value}})
   };
 }
 
@@ -141,4 +142,83 @@ test('malformed previews show an error; ordinary modal actions still close on su
   h.api.showModal('Ordinary action', '', async () => {});
   await h.submit();
   assert.equal(h.modal.open, false);
+});
+
+const prepared = {
+  runId: 'sft-test', container: 'kubevela-sft-lab',
+  datasetDir: '/app/data/sft-test', outputDir: '/app/saves/sft-test',
+  prepared: true, trainingStarted: false
+};
+
+test('prepare submits current inputs, renders paths as text and prevents duplicate preparation', async () => {
+  const h = app(async () => ({...prepared, runId: '<script>unsafe</script>'}));
+  await h.open();
+  h.get('#modal-form').set('epochs', '2');
+  await h.submit('prepare');
+  assert.equal(h.calls[0][0], '/api/v1/ai/training/prepare');
+  assert.equal(h.calls[0][1].timeoutMs, 70000);
+  assert.equal(JSON.parse(h.calls[0][1].body).parameters.epochs, 2);
+  assert.equal(h.modal.open, true);
+  assert.equal(h.get('#sft-prepare-result').hidden, false);
+  assert.equal(h.get('#sft-prepare-paths').innerHTML, '');
+  assert.match(h.get('#sft-prepare-paths').textContent, /<script>unsafe<\/script>/);
+  assert.match(h.get('#sft-prepare-paths').textContent, /训练轮数：2/);
+  assert.match(h.get('#sft-prepare-note').textContent, /训练尚未启动/);
+  assert.equal(h.get('#sft-prepare-button').disabled, true);
+  await h.submit('prepare');
+  assert.equal(h.calls.length, 1);
+  h.get('#modal-form').set('epochs', '3');
+  h.get('#modal-form').listeners.input();
+  assert.equal(h.get('#sft-prepare-result').hidden, false);
+  assert.match(h.get('#sft-prepare-note').textContent, /此前/);
+  assert.equal(h.get('#sft-prepare-button').disabled, false);
+  await h.submit('prepare');
+  assert.equal(h.calls.length, 2);
+  assert.match(h.get('#sft-prepare-paths').textContent, /训练轮数：3/);
+});
+
+test('pending preparation locks both actions and ignores late completion after expiry', async () => {
+  let finish;
+  const h = app(() => new Promise(resolve => {finish = resolve;}));
+  await h.open();
+  const pending = h.submit('prepare');
+  assert.equal(h.get('#sft-fields').disabled, true);
+  assert.equal(h.get('#sft-prepare-button').disabled, true);
+  assert.equal(h.get('[type="submit"]').disabled, true);
+  await h.submit('prepare'); await h.submit();
+  assert.equal(h.calls.length, 1);
+  h.api.expired(); finish(prepared); await pending;
+  assert.equal(h.modal.open, false);
+  assert.equal(h.get('#sft-prepare-result').hidden, true);
+});
+
+test('prepare errors retain inputs and prior directories without retry or simulated success', async () => {
+  for (const status of [403, 503, 500, 0]) {
+    let fail = false;
+    const h = app(async () => {
+      if (fail) throw Object.assign(new Error('prepare failed'), {status});
+      return prepared;
+    });
+    await h.open(); await h.submit('prepare'); fail = true;
+    h.get('#modal-form').set('epochs', '2');
+    h.get('#modal-form').listeners.input();
+    await h.submit('prepare');
+    assert.equal(h.calls.length, 2);
+    assert.equal(h.get('#modal-form').get('epochs'), '2');
+    assert.equal(h.get('#sft-prepare-button').disabled, false);
+    assert.match(h.get('#modal-error').innerHTML, /prepare failed/);
+    assert.match(h.get('#sft-prepare-note').textContent, /此前/);
+    assert.match(h.get('#sft-prepare-paths').textContent, /训练轮数：1/);
+    if (status === 0 || status === 500) assert.match(h.get('#sft-preview-status').textContent, /可能已有部分文件/);
+  }
+});
+
+test('malformed or unexpectedly started prepare responses are not shown as success', async () => {
+  for (const data of [{prepared: true}, {...prepared, trainingStarted: true}]) {
+    const h = app(async () => data);
+    await h.open(); await h.submit('prepare');
+    assert.equal(h.get('#sft-prepare-result').hidden, true);
+    assert.match(h.get('#modal-error').innerHTML, /结果不确定/);
+    assert.equal(h.get('#sft-prepare-button').disabled, false);
+  }
 });
